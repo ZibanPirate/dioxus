@@ -446,17 +446,12 @@ mod tests {
             nativebutton {
                 ios::icon: "person.circle",
                 android::icon: "ic_account_circle",
-                common::onclick: move |_| { },
             }
         })
         .unwrap();
-        assert_eq!(parsed.raw_attributes.len(), 3);
+        assert_eq!(parsed.raw_attributes.len(), 2);
         assert_eq!(parsed.raw_attributes[0].name.to_string(), "ios::icon");
         assert_eq!(parsed.raw_attributes[1].name.to_string(), "android::icon");
-        assert_eq!(
-            parsed.raw_attributes[2].name.to_string(),
-            "common::onclick"
-        );
 
         // Namespaced attrs on a namespaced element
         let parsed: Element = syn::parse2(quote::quote! {
@@ -475,6 +470,50 @@ mod tests {
         assert!(matches!(
             parsed.raw_attributes[1].name,
             AttributeName::BuiltIn(_)
+        ));
+    }
+
+    #[test]
+    fn parses_namespaced_events() {
+        // Namespaced events on a plain element
+        let parsed: Element = syn::parse2(quote::quote! {
+            nativebutton {
+                ios::onclick: move |_| { },
+                android::onpress: |e| { },
+            }
+        })
+        .unwrap();
+        assert_eq!(parsed.raw_attributes.len(), 2);
+        assert_eq!(parsed.raw_attributes[0].name.to_string(), "ios::onclick");
+        assert!(parsed.raw_attributes[0].name.is_likely_event());
+        assert!(matches!(
+            parsed.raw_attributes[0].value,
+            AttributeValue::EventTokens(_)
+        ));
+        assert_eq!(
+            parsed.raw_attributes[1].name.to_string(),
+            "android::onpress"
+        );
+        assert!(parsed.raw_attributes[1].name.is_likely_event());
+        assert!(matches!(
+            parsed.raw_attributes[1].value,
+            AttributeValue::EventTokens(_)
+        ));
+
+        // Namespaced events on a namespaced element
+        let parsed: Element = syn::parse2(quote::quote! {
+            ios::nativebutton {
+                ios::onclick: move |_| { },
+                class: "hello",
+            }
+        })
+        .unwrap();
+        assert!(matches!(parsed.name, ElementName::Namespaced(_, _)));
+        assert_eq!(parsed.raw_attributes.len(), 2);
+        assert!(parsed.raw_attributes[0].name.is_likely_event());
+        assert!(matches!(
+            parsed.raw_attributes[0].value,
+            AttributeValue::EventTokens(_)
         ));
     }
 

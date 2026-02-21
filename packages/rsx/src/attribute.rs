@@ -443,7 +443,11 @@ pub enum AttributeName {
 
 impl AttributeName {
     pub fn is_likely_event(&self) -> bool {
-        matches!(self, Self::BuiltIn(ident) if ident.to_string().starts_with("on"))
+        match self {
+            Self::BuiltIn(ident) => ident.to_string().starts_with("on"),
+            Self::Namespaced(_, name) => name.to_string().starts_with("on"),
+            _ => false,
+        }
     }
 
     pub fn is_likely_key(&self) -> bool {
@@ -855,6 +859,27 @@ mod tests {
         let parsed: Attribute = parse2(quote! { platform::custom: "value" }).unwrap();
         assert!(matches!(parsed.name, AttributeName::Namespaced(_, _)));
         assert_eq!(parsed.name.to_string(), "platform::custom");
+    }
+
+    #[test]
+    fn parse_namespaced_events() {
+        // Namespaced event with closure
+        let parsed: Attribute = parse2(quote! { ios::onclick: |e| {} }).unwrap();
+        assert!(matches!(parsed.name, AttributeName::Namespaced(_, _)));
+        assert_eq!(parsed.name.to_string(), "ios::onclick");
+        assert!(parsed.name.is_likely_event());
+        assert!(matches!(parsed.value, AttributeValue::EventTokens(_)));
+
+        // Namespaced event with move closure
+        let parsed: Attribute = parse2(quote! { android::oninput: move |e| {} }).unwrap();
+        assert!(matches!(parsed.name, AttributeName::Namespaced(_, _)));
+        assert_eq!(parsed.name.to_string(), "android::oninput");
+        assert!(parsed.name.is_likely_event());
+        assert!(matches!(parsed.value, AttributeValue::EventTokens(_)));
+
+        // Namespaced non-event should not be an event
+        let parsed: Attribute = parse2(quote! { ios::hidden: true }).unwrap();
+        assert!(!parsed.name.is_likely_event());
     }
 
     #[test]

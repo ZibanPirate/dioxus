@@ -536,6 +536,7 @@ impl<'a> Writer<'a> {
     fn write_attribute_name(&mut self, attr: &AttributeName) -> Result {
         match attr {
             AttributeName::BuiltIn(name) => write!(self.out, "{}", name),
+            AttributeName::Namespaced(ns, name) => write!(self.out, "{}::{}", ns, name),
             AttributeName::Custom(name) => write!(self.out, "{}", name.to_token_stream()),
             AttributeName::Spread(_) => unreachable!(),
         }
@@ -786,6 +787,10 @@ impl<'a> Writer<'a> {
                 AttributeName::BuiltIn(name) => {
                     let name = name.to_string();
                     name.len()
+                }
+                AttributeName::Namespaced(ns, name) => {
+                    // ns::name
+                    ns.to_string().len() + 2 + name.to_string().len()
                 }
                 AttributeName::Custom(name) => name.value().len() + 2,
                 AttributeName::Spread(_) => unreachable!(),

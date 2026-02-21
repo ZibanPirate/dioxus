@@ -14,14 +14,48 @@ pub(crate) fn intern<T: Eq + Hash + Send + Sync + ?Sized + 'static>(
 pub(crate) fn html_tag_and_namespace<Ctx: HotReloadingContext>(
     attr: &Attribute,
 ) -> (&'static str, Option<&'static str>) {
-    let attribute_name_rust = attr.name.to_string();
     let element_name = attr.el_name.as_ref().unwrap();
-    let rust_name = match element_name {
-        ElementName::Ident(i) => i.to_string(),
-        ElementName::Namespaced(ns, name) => format!("{}::{}", ns, name),
+
+    // Extract element namespace/name parts and attribute namespace/name parts
+    let (element_ns, element_ident) = match element_name {
+        ElementName::Ident(i) => (None, i.to_string()),
+        ElementName::Namespaced(ns, name) => (Some(ns.to_string()), name.to_string()),
         // If this is a web component, just use the name of the elements instead of mapping the attribute
         // through the hot reloading context
-        ElementName::Custom(_) => return (intern(attribute_name_rust.as_str()), None),
+        ElementName::Custom(_) => {
+            let attribute_name_rust = attr.name.to_string();
+            return (intern(attribute_name_rust.as_str()), None);
+        }
+    };
+
+    let (attr_ns, attr_ident) = match &attr.name {
+        AttributeName::BuiltIn(name) => (None, name.to_string()),
+        AttributeName::Namespaced(ns, name) => (Some(ns.to_string()), name.to_string()),
+        AttributeName::Custom(name) => return (intern(name.value().as_str()), None),
+        AttributeName::Spread(_) => (None, attr.name.to_string()),
+    };
+
+    // Use namespaced lookup if either the element or attribute is namespaced
+    if element_ns.is_some() || attr_ns.is_some() {
+        let result = Ctx::map_namespaced_attribute(
+            element_ns.as_deref(),
+            &element_ident,
+            attr_ns.as_deref(),
+            &attr_ident,
+        );
+        if let Some(mapped) = result {
+            return mapped;
+        }
+    }
+
+    // Fall back to the standard combined-string lookup
+    let rust_name = match element_ns {
+        Some(ns) => format!("{}::{}", ns, element_ident),
+        None => element_ident,
+    };
+    let attribute_name_rust = match attr_ns {
+        Some(ns) => format!("{}::{}", ns, attr_ident),
+        None => attr_ident,
     };
 
     Ctx::map_attribute(&rust_name, &attribute_name_rust)
@@ -63,10 +97,23 @@ pub fn to_template_node<Ctx: HotReloadingContext>(node: &BodyNode) -> dioxus_cor
     use dioxus_core::TemplateNode;
     match node {
         BodyNode::Element(el) => {
-            let rust_name = el.name.to_string();
-
-            let (tag, namespace) =
-                Ctx::map_element(&rust_name).unwrap_or((intern(rust_name.as_str()), None));
+            let (tag, namespace) = match &el.name {
+                ElementName::Namespaced(ns, name) => {
+                    let ns_str = ns.to_string();
+                    let name_str = name.to_string();
+                    Ctx::map_namespaced_element(&ns_str, &name_str).unwrap_or_else(|| {
+                        // Fall back to combined string lookup
+                        let combined = format!("{}::{}", ns_str, name_str);
+                        Ctx::map_element(&combined)
+                            .unwrap_or((intern(combined.as_str()), None))
+                    })
+                }
+                _ => {
+                    let rust_name = el.name.to_string();
+                    Ctx::map_element(&rust_name)
+                        .unwrap_or((intern(rust_name.as_str()), None))
+                }
+            };
 
             TemplateNode::Element {
                 tag,

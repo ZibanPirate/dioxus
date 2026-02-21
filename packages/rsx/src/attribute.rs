@@ -185,6 +185,9 @@ impl Attribute {
             (ElementName::Ident(i), AttributeName::BuiltIn(_)) => {
                 quote! { dioxus_elements::#i::#name.1 }
             }
+            (ElementName::Namespaced(ns, el), AttributeName::BuiltIn(_)) => {
+                quote! { dioxus_elements::#ns::#el::#name.1 }
+            }
             _ => quote! { None },
         };
 
@@ -192,12 +195,17 @@ impl Attribute {
             (ElementName::Ident(i), AttributeName::BuiltIn(_)) => {
                 quote! { dioxus_elements::#i::#name.2 }
             }
+            (ElementName::Namespaced(ns, el), AttributeName::BuiltIn(_)) => {
+                quote! { dioxus_elements::#ns::#el::#name.2 }
+            }
             _ => quote! { false },
         };
 
         let attribute = |name: &AttributeName| match name {
             AttributeName::BuiltIn(name) => match el_name {
-                ElementName::Ident(_) => quote! { dioxus_elements::#el_name::#name.0 },
+                ElementName::Ident(_) | ElementName::Namespaced(..) => {
+                    quote! { dioxus_elements::#el_name::#name.0 }
+                }
                 ElementName::Custom(_) => {
                     let as_string = name.to_string();
                     quote!(#as_string)

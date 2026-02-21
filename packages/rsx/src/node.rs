@@ -74,6 +74,31 @@ impl Parse for BodyNode {
             return Ok(BodyNode::Element(stream.parse::<Element>()?));
         }
 
+        // Namespaced element: ns::element (e.g., ios::leadingelements {})
+        // Both segments must be lowercase with no underscores (same rule as regular elements).
+        // Must be exactly two segments (not three like some::cool::Component).
+        // This distinguishes from component paths like mymod::MyComponent {}.
+        if stream.peek(Ident::peek_any) && stream.peek2(Token![::]) {
+            let fork = stream.fork();
+            let first = parse_raw_ident(&fork).unwrap();
+            let first_name = first.to_string();
+            let first_char = first_name.chars().next().unwrap();
+            if first_char.is_ascii_lowercase() && !first_name.contains('_') {
+                let _ = fork.parse::<Token![::]>();
+                if let Ok(second) = parse_raw_ident(&fork) {
+                    let second_name = second.to_string();
+                    let second_char = second_name.chars().next().unwrap();
+                    // Both segments lowercase + no underscores + no further :: segments
+                    if second_char.is_ascii_lowercase()
+                        && !second_name.contains('_')
+                        && !fork.peek(Token![::])
+                    {
+                        return Ok(BodyNode::Element(stream.parse::<Element>()?));
+                    }
+                }
+            }
+        }
+
         // this is an Element if the path is:
         //
         // - one ident
@@ -247,5 +272,26 @@ mod tests {
             syn::parse2::<BodyNode>(incomplete_component).unwrap(),
             BodyNode::Component(_)
         ),);
+
+        // Namespaced elements: lowercase::lowercase should be Element
+        let namespaced_element = quote! { ios::leadingelements {} };
+        assert!(matches!(
+            syn::parse2::<BodyNode>(namespaced_element).unwrap(),
+            BodyNode::Element(_)
+        ));
+
+        // Component path with lowercase first segment but PascalCase second should be Component
+        let namespaced_component = quote! { mymod::MyComponent {} };
+        assert!(matches!(
+            syn::parse2::<BodyNode>(namespaced_component).unwrap(),
+            BodyNode::Component(_)
+        ));
+
+        // Three-segment lowercase paths should still be Component (not namespaced element)
+        let three_segment = quote! { some::cool::component {} };
+        assert!(matches!(
+            syn::parse2::<BodyNode>(three_segment).unwrap(),
+            BodyNode::Component(_)
+        ));
     }
 }

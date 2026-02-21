@@ -135,6 +135,32 @@ impl RsxBlock {
                 continue;
             }
 
+            // Parse namespaced attributes: ns::attr: value
+            // Check: ident :: ident : (where the final : is not ::)
+            if content.peek(Ident::peek_any) && content.peek2(Token![::]) {
+                let fork = content.fork();
+                let _ = parse_raw_ident(&fork);
+                let _ = fork.parse::<Token![::]>();
+                if fork.peek(Ident::peek_any) {
+                    let _ = parse_raw_ident(&fork);
+                    if fork.peek(Token![:]) && !fork.peek(Token![::]) {
+                        let attr = content.parse::<Attribute>()?;
+
+                        if !content.is_empty() && attr.comma.is_none() {
+                            diagnostics.push(
+                                attr.span()
+                                    .error("Attributes must be separated by commas")
+                                    .help("Did you forget a comma?"),
+                            );
+                        }
+
+                        items.push(RsxItem::Attribute(attr));
+
+                        continue;
+                    }
+                }
+            }
+
             // Eagerly match on completed children, generally
             if content.peek(LitStr)
                 | content.peek(Token![for])

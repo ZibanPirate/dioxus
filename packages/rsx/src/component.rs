@@ -183,7 +183,7 @@ impl Component {
 
         for field in self.fields.iter() {
             match &field.name {
-                AttributeName::Custom(_) => {}
+                AttributeName::Custom(_) | AttributeName::Namespaced(..) => {}
                 AttributeName::BuiltIn(k) => {
                     if !seen.contains(k) {
                         seen.insert(k);
@@ -305,18 +305,20 @@ impl Component {
                             "Custom attributes are not supported for components that are spread",
                         ).emit_as_expr_tokens());
                     } else {
-                        // tokens = quote! {
-                        //     dioxus_core::HasAttributes::push_attribute(
-                        //         #tokens,
-                        //         #name,
-                        //         None,
-                        //         #value,
-                        //         false
-                        //     )
-                        // };
-
                         tokens.append_all(quote! {
                             .push_attribute(#name, None, #value, false)
+                        })
+                    }
+                }
+                AttributeName::Namespaced(ns, name) => {
+                    if manual_props.is_some() {
+                        tokens.append_all(ns.span().error(
+                            "Namespaced attributes are not supported for components that are spread",
+                        ).emit_as_expr_tokens());
+                    } else {
+                        let as_string = format!("{}::{}", ns, name);
+                        tokens.append_all(quote! {
+                            .push_attribute(#as_string, None, #value, false)
                         })
                     }
                 }

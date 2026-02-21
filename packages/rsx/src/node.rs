@@ -294,4 +294,5 @@ mod tests {
             BodyNode::Component(_)
         ));
     }
+
 }

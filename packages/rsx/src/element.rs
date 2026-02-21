@@ -129,7 +129,7 @@ impl ToTokens for Element {
                 };
 
                 let ns = match name {
-                    AttributeName::BuiltIn(name) => ns(quote!(#name.1)),
+                    AttributeName::BuiltIn(_) | AttributeName::Namespaced(..) => ns(quote!(#name.1)),
                     AttributeName::Custom(_) => quote!(None),
                     AttributeName::Spread(_) => {
                         unreachable!("spread attributes should not be static")
@@ -137,7 +137,7 @@ impl ToTokens for Element {
                 };
 
                 let name = match (el_name, name) {
-                    (ElementName::Ident(_) | ElementName::Namespaced(..), AttributeName::BuiltIn(_)) => {
+                    (ElementName::Ident(_) | ElementName::Namespaced(..), AttributeName::BuiltIn(_) | AttributeName::Namespaced(..)) => {
                         quote! { dioxus_elements::#el_name::#name.0 }
                     }
                     //hmmmm I think we could just totokens this, but the to_string might be inserting quotes
@@ -437,6 +437,45 @@ mod tests {
         .unwrap();
         assert!(matches!(parsed.name, ElementName::Namespaced(_, _)));
         assert_eq!(parsed.name.to_string(), "ios::leadingelements");
+    }
+
+    #[test]
+    fn parses_namespaced_element_with_namespaced_attrs() {
+        // Namespaced attrs on a plain element
+        let parsed: Element = syn::parse2(quote::quote! {
+            nativebutton {
+                ios::icon: "person.circle",
+                android::icon: "ic_account_circle",
+                common::onclick: move |_| { },
+            }
+        })
+        .unwrap();
+        assert_eq!(parsed.raw_attributes.len(), 3);
+        assert_eq!(parsed.raw_attributes[0].name.to_string(), "ios::icon");
+        assert_eq!(parsed.raw_attributes[1].name.to_string(), "android::icon");
+        assert_eq!(
+            parsed.raw_attributes[2].name.to_string(),
+            "common::onclick"
+        );
+
+        // Namespaced attrs on a namespaced element
+        let parsed: Element = syn::parse2(quote::quote! {
+            ios::nativetopbarleading {
+                ios::preferslargetitles: true,
+                class: "hello",
+            }
+        })
+        .unwrap();
+        assert!(matches!(parsed.name, ElementName::Namespaced(_, _)));
+        assert_eq!(parsed.raw_attributes.len(), 2);
+        assert!(matches!(
+            parsed.raw_attributes[0].name,
+            AttributeName::Namespaced(_, _)
+        ));
+        assert!(matches!(
+            parsed.raw_attributes[1].name,
+            AttributeName::BuiltIn(_)
+        ));
     }
 
     #[test]

@@ -61,6 +61,36 @@ pub struct Attribute {
 
 impl Parse for Attribute {
     fn parse(content: ParseStream) -> syn::Result<Self> {
+        // Check for namespaced attribute: ns::attr: value
+        // Must check before shorthand since :: would not match peek2(Token![:])
+        if content.peek(Ident::peek_any) && content.peek2(Token![::]) {
+            let fork = content.fork();
+            let _ = parse_raw_ident(&fork);
+            let _ = fork.parse::<Token![::]>();
+            // After ns::, the next token should be an ident followed by : (the attr colon)
+            if fork.peek(Ident::peek_any) {
+                let _ = parse_raw_ident(&fork);
+                if fork.peek(Token![:]) && !fork.peek(Token![::]) {
+                    // Confirmed: ns::attr: value
+                    let ns = parse_raw_ident(content)?;
+                    content.parse::<Token![::]>()?;
+                    let attr = parse_raw_ident(content)?;
+                    let colon = Some(content.parse::<Token![:]>()?);
+                    let value = AttributeValue::parse(content)?;
+                    let comma = content.parse::<Token![,]>().ok();
+
+                    return Ok(Attribute {
+                        name: AttributeName::Namespaced(ns, attr),
+                        colon,
+                        value,
+                        comma,
+                        dyn_idx: DynIdx::default(),
+                        el_name: None,
+                    });
+                }
+            }
+        }
+
         // if there's an ident not followed by a colon, it's a shorthand attribute
         if content.peek(Ident::peek_any) && !content.peek2(Token![:]) {
             let ident = parse_raw_ident(content)?;
@@ -182,27 +212,27 @@ impl Attribute {
             .expect("el_name rendered as a dynamic attribute should always have an el_name set");
 
         let ns = |name: &AttributeName| match (el_name, name) {
-            (ElementName::Ident(i), AttributeName::BuiltIn(_)) => {
+            (ElementName::Ident(i), AttributeName::BuiltIn(_) | AttributeName::Namespaced(..)) => {
                 quote! { dioxus_elements::#i::#name.1 }
             }
-            (ElementName::Namespaced(ns, el), AttributeName::BuiltIn(_)) => {
+            (ElementName::Namespaced(ns, el), AttributeName::BuiltIn(_) | AttributeName::Namespaced(..)) => {
                 quote! { dioxus_elements::#ns::#el::#name.1 }
             }
             _ => quote! { None },
         };
 
         let volatile = |name: &AttributeName| match (el_name, name) {
-            (ElementName::Ident(i), AttributeName::BuiltIn(_)) => {
+            (ElementName::Ident(i), AttributeName::BuiltIn(_) | AttributeName::Namespaced(..)) => {
                 quote! { dioxus_elements::#i::#name.2 }
             }
-            (ElementName::Namespaced(ns, el), AttributeName::BuiltIn(_)) => {
+            (ElementName::Namespaced(ns, el), AttributeName::BuiltIn(_) | AttributeName::Namespaced(..)) => {
                 quote! { dioxus_elements::#ns::#el::#name.2 }
             }
             _ => quote! { false },
         };
 
         let attribute = |name: &AttributeName| match name {
-            AttributeName::BuiltIn(name) => match el_name {
+            AttributeName::BuiltIn(_) | AttributeName::Namespaced(..) => match el_name {
                 ElementName::Ident(_) | ElementName::Namespaced(..) => {
                     quote! { dioxus_elements::#el_name::#name.0 }
                 }
@@ -279,6 +309,19 @@ impl Attribute {
                                 quote_spanned! { span => dioxus_elements::events::#name };
                             let function = if event_tokens_is_closure {
                                 // If we see an explicit closure, we can call the `call_with_explicit_closure` version of the event for better type inference
+                                quote_spanned! { span => #function_name::call_with_explicit_closure }
+                            } else {
+                                function_name
+                            };
+                            quote_spanned! { span =>
+                                #function(#tokens)
+                            }
+                        }
+                        AttributeName::Namespaced(ns, name) => {
+                            let event_tokens_is_closure = check_tokens_is_closure(&tokens);
+                            let function_name =
+                                quote_spanned! { span => dioxus_elements::events::#ns::#name };
+                            let function = if event_tokens_is_closure {
                                 quote_spanned! { span => #function_name::call_with_explicit_closure }
                             } else {
                                 function_name
@@ -388,6 +431,9 @@ pub enum AttributeName {
     /// an attribute in the form of `name: value`
     BuiltIn(Ident),
 
+    /// an attribute in the form of `ns::name: value` - a namespaced built-in attribute
+    Namespaced(Ident, Ident),
+
     /// an attribute in the form of `"name": value` - notice that the name is a string literal
     /// this is to allow custom attributes in the case of missing built-in attributes
     ///
@@ -408,6 +454,7 @@ impl AttributeName {
         match self {
             Self::Custom(lit) => lit.span(),
             Self::BuiltIn(ident) => ident.span(),
+            Self::Namespaced(ns, _) => ns.span(),
             Self::Spread(dots) => dots.span(),
         }
     }
@@ -418,6 +465,7 @@ impl Display for AttributeName {
         match self {
             Self::Custom(lit) => write!(f, "{}", lit.value()),
             Self::BuiltIn(ident) => write!(f, "{}", ident),
+            Self::Namespaced(ns, name) => write!(f, "{}::{}", ns, name),
             Self::Spread(_) => write!(f, ".."),
         }
     }
@@ -428,6 +476,7 @@ impl ToTokens for AttributeName {
         match self {
             Self::Custom(lit) => lit.to_tokens(tokens),
             Self::BuiltIn(ident) => ident.to_tokens(tokens),
+            Self::Namespaced(ns, name) => tokens.append_all(quote! { #ns::#name }),
             Self::Spread(dots) => dots.to_tokens(tokens),
         }
     }
@@ -796,6 +845,17 @@ mod tests {
     use super::*;
     use quote::quote;
     use syn::parse2;
+
+    #[test]
+    fn parse_namespaced_attrs() {
+        let parsed: Attribute = parse2(quote! { ios::hidden: true }).unwrap();
+        assert!(matches!(parsed.name, AttributeName::Namespaced(_, _)));
+        assert_eq!(parsed.name.to_string(), "ios::hidden");
+
+        let parsed: Attribute = parse2(quote! { platform::custom: "value" }).unwrap();
+        assert!(matches!(parsed.name, AttributeName::Namespaced(_, _)));
+        assert_eq!(parsed.name.to_string(), "platform::custom");
+    }
 
     #[test]
     fn parse_attrs() {

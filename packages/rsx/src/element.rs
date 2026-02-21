@@ -114,6 +114,7 @@ impl ToTokens for Element {
         let ns = |name| match el_name {
             ElementName::Ident(i) => quote! { dioxus_elements::#i::#name },
             ElementName::Custom(_) => quote! { None },
+            ElementName::Namespaced(ns, el) => quote! { dioxus_elements::#ns::#el::#name },
         };
 
         let static_attrs = el
@@ -136,7 +137,7 @@ impl ToTokens for Element {
                 };
 
                 let name = match (el_name, name) {
-                    (ElementName::Ident(_), AttributeName::BuiltIn(_)) => {
+                    (ElementName::Ident(_) | ElementName::Namespaced(..), AttributeName::BuiltIn(_)) => {
                         quote! { dioxus_elements::#el_name::#name.0 }
                     }
                     //hmmmm I think we could just totokens this, but the to_string might be inserting quotes
@@ -335,6 +336,7 @@ impl Element {
 pub enum ElementName {
     Ident(Ident),
     Custom(LitStr),
+    Namespaced(Ident, Ident),
 }
 
 impl ToTokens for ElementName {
@@ -342,12 +344,21 @@ impl ToTokens for ElementName {
         match self {
             ElementName::Ident(i) => tokens.append_all(quote! { #i }),
             ElementName::Custom(s) => s.to_tokens(tokens),
+            ElementName::Namespaced(ns, name) => tokens.append_all(quote! { #ns::#name }),
         }
     }
 }
 
 impl Parse for ElementName {
     fn parse(stream: ParseStream) -> Result<Self> {
+        // Check for namespaced element: ns::element_name
+        if stream.peek2(Token![::]) {
+            let ns = parse_raw_ident(stream)?;
+            stream.parse::<Token![::]>()?;
+            let name = parse_raw_ident(stream)?;
+            return Ok(ElementName::Namespaced(ns, name));
+        }
+
         let raw =
             Punctuated::<Ident, Token![-]>::parse_separated_nonempty_with(stream, parse_raw_ident)?;
         if raw.len() == 1 {
@@ -370,6 +381,9 @@ impl ElementName {
         match self {
             ElementName::Ident(i) => quote! { dioxus_elements::elements::#i::TAG_NAME },
             ElementName::Custom(s) => quote! { #s },
+            ElementName::Namespaced(ns, name) => {
+                quote! { dioxus_elements::elements::#ns::#name::TAG_NAME }
+            }
         }
     }
 
@@ -377,6 +391,7 @@ impl ElementName {
         match self {
             ElementName::Ident(i) => i.span(),
             ElementName::Custom(s) => s.span(),
+            ElementName::Namespaced(ns, _) => ns.span(),
         }
     }
 }
@@ -386,6 +401,9 @@ impl PartialEq<&str> for ElementName {
         match self {
             ElementName::Ident(i) => i == *other,
             ElementName::Custom(s) => s.value() == *other,
+            ElementName::Namespaced(ns, name) => {
+                format!("{}::{}", ns, name) == *other
+            }
         }
     }
 }
@@ -395,6 +413,7 @@ impl Display for ElementName {
         match self {
             ElementName::Ident(i) => write!(f, "{}", i),
             ElementName::Custom(s) => write!(f, "{}", s.value()),
+            ElementName::Namespaced(ns, name) => write!(f, "{}::{}", ns, name),
         }
     }
 }
@@ -403,6 +422,22 @@ impl Display for ElementName {
 mod tests {
     use super::*;
     use prettier_please::PrettyUnparse;
+
+    #[test]
+    fn parses_namespaced_element() {
+        let parsed: ElementName = syn::parse2(quote::quote! { ios::leadingelements }).unwrap();
+        assert!(matches!(parsed, ElementName::Namespaced(_, _)));
+        assert_eq!(parsed.to_string(), "ios::leadingelements");
+
+        let parsed: Element = syn::parse2(quote::quote! {
+            ios::leadingelements {
+                class: "hello",
+            }
+        })
+        .unwrap();
+        assert!(matches!(parsed.name, ElementName::Namespaced(_, _)));
+        assert_eq!(parsed.name.to_string(), "ios::leadingelements");
+    }
 
     #[test]
     fn parses_name() {
